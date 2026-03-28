@@ -2,11 +2,11 @@
 import os
 import time
 import datetime
-import requests
 import threading
 import hashlib
 import re
 import webbrowser
+from core.model_client import post_chat_completions, get_provider_for_model
 
 class LetterGenerator:
     """Generates Nova letters based on key points"""
@@ -19,7 +19,6 @@ class LetterGenerator:
     def __init__(self, config):
         self.config = config
         self.letters_folder = config.get('local_folder', 'nova_letters')
-        self.api_base = "https://openrouterai.aidb.site/api/v1"
         
         # Ensure letters directory exists
         os.makedirs(self.letters_folder, exist_ok=True)
@@ -177,87 +176,61 @@ class LetterGenerator:
             letter_language = self.config.get('letter_language', 'English')
             
             try:
-                # Get API key from config
-                api_key = self.config.get('openrouter_api_key', '')
-                if not api_key:
-                    raise Exception("OpenRouter API key not configured")
-                
                 # Get selected model from config
                 model = self.config.get('letter_model', 'anthropic/claude-3-7-sonnet')
                 
                 # Customize the system prompt based on language and style
-                system_prompt = "You are Nova, the user's personal secretary. "
+                system_prompt = "You are Nova, a learning assistant who monitors a user's learning activities. "
                 
                 # Add language instruction if specified
                 if letter_language and letter_language.lower() != "english":
-                    system_prompt += f"You write daily work recaps in {letter_language}. "
+                    system_prompt += f"You write educational recaps in {letter_language}. "
                 else:
-                    system_prompt += "You write daily work recaps in English. "
+                    system_prompt += "You write educational recaps in English. "
                 
                 # Add style instruction if specified
                 if letter_style:
                     system_prompt += f"Your writing style should be {letter_style}. "
                 else:
-                    system_prompt += "Focus on knowledge and insights."
+                    system_prompt += "Focus on knowledge and insights rather than emotional encouragement. "
                 
                 # Create letter template once to avoid duplication
                 letter_template = f"""
-As the user's personal secretary, create a comprehensive, inspirational letter for him/her about today's work.
-Today is {today_formatted}.
+                As the user's personal secretary, create an educational letter for the user.
 
-STRUCTURE AND CONTENT REQUIREMENTS:
-1. FORMAT:
-   - First line: Add tags as "tags: tag1, tag2, tag3, tag4, tag5" (extract 5 relevant tags from the content)
-   - Second line: Add a title as "# Title"
-   - Use proper markdown formatting throughout (headings, lists, code blocks, math expressions)
-   - Minimum length: 2000+ words
+                Today is {today_formatted}.
 
-2. INTRODUCTION:
-   - Begin with a warm greeting
-   - Provide a brief overview of today's focus
-   - Include a thought-provoking quote or insight related to the topic
+                Your letter should:
+                1. Begin with a brief, emotional inspiring greeting
+                2. Based what the user's learning and doing today, review important knowledge concepts, specific facts
+                3. Provide an analysis and deeper insights on them
+                4. Include 2-3 thoughtful, interesting exercises related to the content (but not too heavy)
+                5. For each exercise, provide a detailed solution immediately after the exercise
+                6. Close with a brief, emotional inspiring sign-off
+                
+                Important: Focus on substantive content rather than motivational fluff. Prioritize knowledge, insights, and useful exercises over compliments.                       
+                Recent learning activity:
+                {' '.join([kp["content"] for kp in key_points])}
 
-3. CORE CONCEPTS:
-   - Identify 5-7 fundamental concepts / knowledge details related to the user's recent learning
-   - For each concept:
-      * Provide a clear definition
-      * Include an illustrative example or analogy
-   - Balance technical accuracy with self-containability
-   - Include at least one (could be more) diagram description or visual concept
+                {previous_letters_summary}
 
-4. PRACTICAL EXERCISES:
-   - Include 3-4 diverse exercises that challenge different aspects of understanding
-   - For each exercise:
-      * Clearly state the objective
-      * Provide necessary context and parameters
-      * Include a detailed, step-by-step solution with explanations
-      * Add reflection questions after the solution
+                THE MOST IMPORTANT: Please return the letter in MARKDOWN format!
 
-5. HISTORICAL CONTEXT & REAL APPLICATION:
-   - Share the life story of a key figure/company/association that created this knowledge
-   - OR
-   - Detail a classic real-world application where a specific person used these concepts to solve a concrete problem
-   - Include specific names, dates, challenges faced, and outcomes achieved
+                First line: Add tags as "tags: tag1, tag2, tag3" (extract 3-5 relevant tags from the content)
+                Second line: Add a title as "# Title of Letter"
+                Then proceed with the letter content in markdown. But don't wrap the content in a markdown code block.
 
-6. CONCLUSION:
-   - Summarize key takeaways
-   - Provide an intellectually motivating closing message
-   - Suggest 1-2 specific resources for further exploration
-   - End with a warm, professional sign-off
-
-IMPORTANT GUIDELINES:
-- Feel free to use sophisticated HTML elements within the markdown for better illustrations and visual effects (tables, callouts, etc.)
-- Balance self-contained educational content with personalization
-- Ensure 50% of content is universally valuable even without context of user's specific learning
-- Don't repeat content from previous letters (or instead you can try to extend them): {previous_letters_summary}
-- This is the user's learning today: {' '.join([kp["content"] for kp in key_points])}
-
-THE MOST IMPORTANT: Return the letter in MARKDOWN format!
-Do not wrap the content in a markdown code block.
-"""
+                Make sure exercises do not repeat content from previous letters.
+                
+                Use standard markdown features:
+                - Headings with #, ##, ###
+                - Lists with *, -, or numbers
+                - Code blocks with ```
+                - Math expressions with $ and $$ for inline and display math
+                """
                 
                 # Try generating with the main model
-                markdown_content = self._call_api_for_letter(model, api_key, system_prompt, letter_template)
+                markdown_content = self._call_api_for_letter(model, system_prompt, letter_template)
                 
                 if markdown_content:
                     return self._save_letter(markdown_content, date_str)
@@ -271,7 +244,7 @@ Do not wrap the content in a markdown code block.
                         continue
                     
                     print(f"Trying alternate model for letter generation: {alt_model}")
-                    markdown_content = self._call_api_for_letter(alt_model, api_key, system_prompt, letter_template)
+                    markdown_content = self._call_api_for_letter(alt_model, system_prompt, letter_template)
                     
                     if markdown_content:
                         return self._save_letter(markdown_content, date_str)
@@ -294,41 +267,39 @@ Do not wrap the content in a markdown code block.
             LetterGenerator._generation_start_time = None
             return None
     
-    def _call_api_for_letter(self, model, api_key, system_prompt, letter_template):
+    def _call_api_for_letter(self, model, system_prompt, letter_template):
         """Call the API with the given model and return the generated content if successful"""
         try:
-            response = requests.post(
-                f"{self.api_base}/chat/completions",
-                headers={
-                    "Authorization": f"Bearer {api_key}",
-                    "Content-Type": "application/json"
-                },
-                json={
-                    "model": model,
-                    "messages": [
-                        {"role": "system", "content": system_prompt},
-                        {"role": "user", "content": letter_template}
-                    ]
-                }
-            ).json()
-            
-            if "choices" in response and len(response["choices"]) > 0:
-                return response["choices"][0]["message"]["content"]
-            else:
-                print(f"Error with API using model {model}: {response}")
+            messages = [
+                {"role": "system", "content": system_prompt},
+                {"role": "user", "content": letter_template}
+            ]
+            response = post_chat_completions(self.config, model, messages, timeout=180)
+
+            if response.status_code == 200:
+                response_data = response.json()
+                choices = response_data.get("choices") or []
+                if choices and choices[0].get("message"):
+                    return choices[0]["message"].get("content")
+                print(f"Error with API using model {model}: {response_data}")
                 return None
+
+            provider = get_provider_for_model(self.config, model)
+            provider_name = provider.get("label") or provider.get("id") or "unknown"
+            print(f"Error with API using model {model} via {provider_name} (status {response.status_code}): {response.text}")
+            return None
                 
         except Exception as e:
             print(f"Error with model {model}: {e}")
             return None
     
-    def _save_letter(self, markdown_content: str, date_str):
+    def _save_letter(self, markdown_content, date_str):
         """Save the markdown content as a letter"""
         letter_file = os.path.join(self.letters_folder, f"nova_letter_{date_str}.md")
         
         try:
             with open(letter_file, "w", encoding="utf-8") as f:
-                f.write(markdown_content.strip())
+                f.write(markdown_content)
             
             print(f"Nova's letter generated and saved to {letter_file}")
             
@@ -341,7 +312,7 @@ Do not wrap the content in a markdown code block.
             # Automatically open the letter in the web browser
             auto_open = self.config.get('auto_open_letter', True)
             if auto_open:
-                web_url = f'http://localhost:11000/#letter/{date_str}'
+                web_url = f'http://localhost:5678/#letter/{date_str}'
                 try:
                     print(f"Opening letter in web browser: {web_url}")
                     webbrowser.open(web_url)
@@ -349,7 +320,7 @@ Do not wrap the content in a markdown code block.
                     print(f"Error opening letter in browser: {e}")
             else:
                 # Just display the URL without opening
-                print(f"Letter can be viewed through the web UI at http://localhost:11000/#letter/{date_str}")
+                print(f"Letter can be viewed through the web UI at http://localhost:5678/#letter/{date_str}")
             
             # Reset the generation flag now that we've finished
             LetterGenerator._is_generating = False

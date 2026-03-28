@@ -558,6 +558,8 @@ class DesktopUI:
         self.web_ui = web_ui
         self.action_history = []
         self.stop_event = threading.Event()
+        self._key_points_lock = threading.Lock()
+        self._key_points_in_progress = False
         
         # Initialize PyQt application
         self.app = QApplication.instance() or QApplication(sys.argv)
@@ -614,55 +616,63 @@ class DesktopUI:
         self.sync_timer = QTimer()
         self.sync_timer.timeout.connect(self.sync_letters)
         self.sync_timer.setInterval(30 * 60 * 1000)  # 30 minutes
+
+    def _ensure_key_points_runtime_state(self):
+        """Ensure key points background execution state exists."""
+        if not hasattr(self, '_key_points_lock'):
+            self._key_points_lock = threading.Lock()
+        if not hasattr(self, '_key_points_in_progress'):
+            self._key_points_in_progress = False
     
     def check_key_points(self):
         """Check if key points should be extracted based on queue size"""
         if self.stop_event.is_set():
             return
-                
+
+        self._ensure_key_points_runtime_state()
+            
         # Get the current queue
         queue = self.screenshot_manager.get_queue()
         
         # Update the key_points_extractor's queue reference
         self.key_points_extractor.screenshots_queue = queue
-        
-        # Check if extraction is already in progress
-        if hasattr(self.key_points_extractor, '_extraction_in_progress') and self.key_points_extractor._extraction_in_progress:
-            # Log status but don't start another extraction
-            if hasattr(self.key_points_extractor, '_extraction_start_time') and self.key_points_extractor._extraction_start_time:
-                elapsed_time = time.time() - self.key_points_extractor._extraction_start_time
-                if elapsed_time > 60:  # Only log if it's been running for more than a minute
-                    print(f"Key points extraction already in progress for {elapsed_time:.1f} seconds")
-            return
+        self.key_points_extractor.interval = self.key_points_extractor.config.get('keypoints_threshold', self.key_points_extractor.interval)
         
         # Check if we have enough screenshots to extract key points
-        if len(queue) >= self.key_points_extractor.interval:
-            action = NovaAction(ActionType.KEY_POINTS)
-            action.details = f"Extracting from {len(queue)} screenshots"
-            self.action_history.insert(0, action)
-            action.status = ActionStatus.PROCESSING
-            
-            # Run extraction in a separate thread to prevent UI freezing
-            def extract_thread():
-                try:
-                    key_points_file = self.key_points_extractor.extract_key_points()
-                    if key_points_file:
-                        action.status = ActionStatus.COMPLETED
-                        action.result = f"Key points extracted to {os.path.basename(key_points_file)}"
-                        self.window.flash_status("Key points extracted", "#73C991")
-                    else:
-                        action.status = ActionStatus.FAILED
-                        action.error = "Failed to extract key points"
-                        self.window.flash_status("Failed to extract key points", "#F14C4C")
-                except Exception as e:
+        if len(queue) < self.key_points_extractor.interval:
+            return
+
+        with self._key_points_lock:
+            if self._key_points_in_progress:
+                return
+            self._key_points_in_progress = True
+
+        action = NovaAction(ActionType.KEY_POINTS)
+        action.details = f"Extracting from {len(queue)} screenshots"
+        self.action_history.insert(0, action)
+        action.status = ActionStatus.PROCESSING
+
+        def extract_thread():
+            try:
+                key_points_file = self.key_points_extractor.extract_key_points()
+                if key_points_file:
+                    action.status = ActionStatus.COMPLETED
+                    action.result = f"Key points extracted to {os.path.basename(key_points_file)}"
+                    self.window.flash_status("Key points extracted", "#73C991")
+                else:
                     action.status = ActionStatus.FAILED
-                    action.error = str(e)
-                    self.window.flash_status(f"Error extracting key points: {str(e)[:30]}", "#F14C4C")
-            
-            # Create and start thread inside the same scope as the function definition
-            thread = threading.Thread(target=extract_thread)
-            thread.daemon = True
-            thread.start()
+                    action.error = "Failed to extract key points"
+            except Exception as e:
+                action.status = ActionStatus.FAILED
+                action.error = str(e)
+                self.window.flash_status(f"Error extracting key points: {str(e)[:30]}", "#F14C4C")
+            finally:
+                with self._key_points_lock:
+                    self._key_points_in_progress = False
+
+        thread = threading.Thread(target=extract_thread)
+        thread.daemon = True
+        thread.start()
 
     def show(self):
         """Show the main window"""
@@ -748,13 +758,21 @@ class DesktopUI:
     
     def update_ui(self):
         """Update the UI with current status"""
+        self._ensure_key_points_runtime_state()
+
         # Update the latest activity
         self.window.update_latest_activity(self.action_history)
         
         # Update status with constant color (no color changes)
-        screenshot_count = len(self.screenshot_manager.get_queue())
+        pending_count = len(self.screenshot_manager.get_queue())
+        self.key_points_extractor.interval = self.key_points_extractor.config.get('keypoints_threshold', self.key_points_extractor.interval)
+        queue_target = getattr(self.key_points_extractor, 'interval', 30)
         next_letter_time = self._get_next_letter_time()
-        status_text = f"Screenshots: {screenshot_count} | Letter: {next_letter_time}"
+        status_parts = [f"Screenshots: {pending_count}/{queue_target}"]
+        if self._key_points_in_progress:
+            status_parts.append("Key Points: Extracting...")
+        status_parts.append(f"Letter: {next_letter_time}")
+        status_text = " | ".join(status_parts)
         self.window.update_status(status_text)
     
     def _get_next_letter_time(self):

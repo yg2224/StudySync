@@ -11,7 +11,7 @@ from werkzeug.serving import make_server
 class WebUI:
     """Web UI for Nova Project"""
     
-    def __init__(self, config, port=11000):
+    def __init__(self, config, port=5678):
         self.config = config
         self.port = port
         self.flask_thread = None
@@ -30,6 +30,35 @@ class WebUI:
     
     def _configure_routes(self):
         """Configure Flask routes"""
+        def load_latest_config():
+            from data.config_runtime import ConfigManager
+
+            config_manager = ConfigManager()
+            latest_config = config_manager.load_config()
+            self.config.clear()
+            self.config.update(latest_config)
+            return config_manager, latest_config
+
+        def refresh_from_manager(config_manager):
+            latest_config = config_manager.load_config()
+            self.config.clear()
+            self.config.update(latest_config)
+            return latest_config
+
+        def model_is_in_use(config, model_key):
+            if model_key in (
+                config.get('screenshot_model'),
+                config.get('keypoints_model'),
+                config.get('letter_model'),
+            ):
+                return True
+
+            alternative_models = config.get('alternative_models') or {}
+            for task_name in ('screenshot', 'keypoints', 'letter'):
+                if model_key in (alternative_models.get(task_name) or []):
+                    return True
+            return False
+
         # Main routes
         @self.app.route('/')
         def index():
@@ -40,18 +69,18 @@ class WebUI:
         
         @self.app.route('/settings')
         def settings():
+            _, latest_config = load_latest_config()
             return render_template('settings.html', 
-                                config=self.config, 
+                                config=latest_config, 
                                 port=self.port)
         
         # API routes
         @self.app.route('/api/settings', methods=['GET', 'POST'])
         def api_settings():
-            from data.config import ConfigManager
-            config_manager = ConfigManager()
+            config_manager, latest_config = load_latest_config()
             
             if request.method == 'POST':
-                data = request.json
+                data = request.json or {}
                 
                 # Normalize folder paths to ensure proper separators
                 if 'local_folder' in data and data['local_folder']:
@@ -62,34 +91,33 @@ class WebUI:
                 
                 # Update config
                 updates = {
-                    'username': data.get('username', self.config.get('username')),
-                    'auto_sync': data.get('auto_sync', self.config.get('auto_sync')),
-                    'auto_launch': data.get('auto_launch', self.config.get('auto_launch')),
-                    'shared_folder': data.get('shared_folder', self.config.get('shared_folder')),
-                    'local_folder': data.get('local_folder', self.config.get('local_folder')),
-                    'letter_style': data.get('letter_style', self.config.get('letter_style')),
-                    'letter_language': data.get('letter_language', self.config.get('letter_language')),
-                    'openrouter_api_key': data.get('openrouter_api_key', self.config.get('openrouter_api_key')),
-                    'app_icon': data.get('app_icon', self.config.get('app_icon')),
-                    'screenshot_interval': int(data.get('screenshot_interval', self.config.get('screenshot_interval'))),
-                    'keypoints_threshold': int(data.get('keypoints_threshold', self.config.get('keypoints_threshold'))),
-                    'screenshot_retention_days': int(data.get('screenshot_retention_days', self.config.get('screenshot_retention_days'))),
-                    'letter_generation_time': data.get('letter_generation_time', self.config.get('letter_generation_time')),
-                    'sync_frequency_minutes': int(data.get('sync_frequency_minutes', self.config.get('sync_frequency_minutes'))),
-                    'screenshot_model': data.get('screenshot_model', self.config.get('screenshot_model')),
-                    'keypoints_model': data.get('keypoints_model', self.config.get('keypoints_model')),
-                    'letter_model': data.get('letter_model', self.config.get('letter_model'))
+                    'username': data.get('username', latest_config.get('username')),
+                    'auto_sync': data.get('auto_sync', latest_config.get('auto_sync')),
+                    'auto_launch': data.get('auto_launch', latest_config.get('auto_launch')),
+                    'shared_folder': data.get('shared_folder', latest_config.get('shared_folder')),
+                    'local_folder': data.get('local_folder', latest_config.get('local_folder')),
+                    'letter_style': data.get('letter_style', latest_config.get('letter_style')),
+                    'letter_language': data.get('letter_language', latest_config.get('letter_language')),
+                    'openrouter_api_key': data.get('openrouter_api_key', latest_config.get('openrouter_api_key')),
+                    'custom_models': data.get('custom_models', latest_config.get('custom_models', [])),
+                    'app_icon': data.get('app_icon', latest_config.get('app_icon')),
+                    'screenshot_interval': int(data.get('screenshot_interval', latest_config.get('screenshot_interval'))),
+                    'keypoints_threshold': int(data.get('keypoints_threshold', latest_config.get('keypoints_threshold'))),
+                    'screenshot_retention_days': int(data.get('screenshot_retention_days', latest_config.get('screenshot_retention_days'))),
+                    'letter_generation_time': data.get('letter_generation_time', latest_config.get('letter_generation_time')),
+                    'sync_frequency_minutes': int(data.get('sync_frequency_minutes', latest_config.get('sync_frequency_minutes'))),
+                    'screenshot_model': data.get('screenshot_model', latest_config.get('screenshot_model')),
+                    'keypoints_model': data.get('keypoints_model', latest_config.get('keypoints_model')),
+                    'letter_model': data.get('letter_model', latest_config.get('letter_model'))
                 }
                 
                 # Save to config file
                 if config_manager.update_multiple(updates):
-                    # Update current config
-                    for key, value in updates.items():
-                        self.config[key] = value
+                    latest_config = refresh_from_manager(config_manager)
                     
                     # Create user folder in shared space if it doesn't exist
-                    if self.config.get('shared_folder') and os.path.exists(self.config.get('shared_folder')):
-                        user_folder = os.path.join(self.config.get('shared_folder'), self.config.get('username'))
+                    if latest_config.get('shared_folder') and os.path.exists(latest_config.get('shared_folder')):
+                        user_folder = os.path.join(latest_config.get('shared_folder'), latest_config.get('username'))
                         os.makedirs(user_folder, exist_ok=True)
                     
                     # Setup auto-launch if enabled
@@ -102,7 +130,165 @@ class WebUI:
                 
                 return jsonify({'error': 'Failed to save settings'})
             else:
-                return jsonify(self.config)
+                return jsonify(latest_config)
+
+        @self.app.route('/api/model-providers', methods=['GET', 'POST'])
+        def api_model_providers():
+            config_manager, latest_config = load_latest_config()
+
+            if request.method == 'GET':
+                return jsonify(latest_config.get('providers', []))
+
+            data = request.json or {}
+            provider_id = (data.get('id') or '').strip()
+            label = (data.get('label') or '').strip()
+            base_url = (data.get('base_url') or '').strip().rstrip('/')
+            api_key = (data.get('api_key') or '').strip()
+            enabled = bool(data.get('enabled', True))
+
+            if not provider_id or not re.match(r'^[A-Za-z0-9_-]+$', provider_id):
+                return jsonify({'error': 'Invalid provider id'}), 400
+            if not label:
+                return jsonify({'error': 'Provider label is required'}), 400
+            if any(provider.get('id') == provider_id for provider in latest_config.get('providers', [])):
+                return jsonify({'error': 'Provider already exists'}), 400
+
+            provider = {
+                'id': provider_id,
+                'label': label,
+                'base_url': base_url,
+                'api_key': api_key,
+                'enabled': enabled,
+                'is_builtin': False,
+            }
+            latest_config.setdefault('providers', []).append(provider)
+
+            if not config_manager.save_config(latest_config):
+                return jsonify({'error': 'Failed to save provider'}), 500
+
+            refresh_from_manager(config_manager)
+            return jsonify(provider)
+
+        @self.app.route('/api/model-providers/<provider_id>', methods=['PUT', 'DELETE'])
+        def api_model_provider_detail(provider_id):
+            config_manager, latest_config = load_latest_config()
+            providers = latest_config.get('providers', [])
+            provider = next((item for item in providers if item.get('id') == provider_id), None)
+            if not provider:
+                return jsonify({'error': 'Provider not found'}), 404
+
+            if request.method == 'DELETE':
+                if any(model.get('provider_id') == provider_id for model in latest_config.get('models', [])):
+                    return jsonify({'error': 'Provider still has models attached'}), 400
+                latest_config['providers'] = [item for item in providers if item.get('id') != provider_id]
+                if not config_manager.save_config(latest_config):
+                    return jsonify({'error': 'Failed to delete provider'}), 500
+                refresh_from_manager(config_manager)
+                return jsonify({'status': 'deleted'})
+
+            data = request.json or {}
+            provider['label'] = (data.get('label') or provider.get('label') or '').strip()
+            provider['base_url'] = (data.get('base_url') or provider.get('base_url') or '').strip().rstrip('/')
+            provider['api_key'] = (data.get('api_key') if data.get('api_key') is not None else provider.get('api_key') or '').strip()
+            provider['enabled'] = bool(data.get('enabled', provider.get('enabled', True)))
+
+            if not provider['label']:
+                return jsonify({'error': 'Provider label is required'}), 400
+            if not config_manager.save_config(latest_config):
+                return jsonify({'error': 'Failed to update provider'}), 500
+            refresh_from_manager(config_manager)
+            return jsonify(provider)
+
+        @self.app.route('/api/models', methods=['GET', 'POST'])
+        def api_models():
+            from data.config_runtime import build_model_key, find_provider
+
+            config_manager, latest_config = load_latest_config()
+
+            if request.method == 'GET':
+                return jsonify(latest_config.get('models', []))
+
+            data = request.json or {}
+            provider_id = (data.get('provider_id') or '').strip()
+            model_id = (data.get('model_id') or '').strip()
+            label = (data.get('label') or model_id).strip()
+            supports_vision = bool(data.get('supports_vision', False))
+            enabled = bool(data.get('enabled', True))
+
+            if not provider_id or not find_provider(latest_config, provider_id):
+                return jsonify({'error': 'Provider not found'}), 400
+            if not model_id:
+                return jsonify({'error': 'Model id is required'}), 400
+
+            model_key = build_model_key(provider_id, model_id)
+            if any(model.get('key') == model_key for model in latest_config.get('models', [])):
+                return jsonify({'error': 'Model already exists'}), 400
+
+            model = {
+                'key': model_key,
+                'provider_id': provider_id,
+                'model_id': model_id,
+                'label': label,
+                'supports_vision': supports_vision,
+                'enabled': enabled,
+                'is_builtin': False,
+            }
+            latest_config.setdefault('models', []).append(model)
+
+            if not config_manager.save_config(latest_config):
+                return jsonify({'error': 'Failed to save model'}), 500
+
+            refresh_from_manager(config_manager)
+            return jsonify(model)
+
+        @self.app.route('/api/models/<path:model_key>', methods=['PUT', 'DELETE'])
+        def api_model_detail(model_key):
+            config_manager, latest_config = load_latest_config()
+            models = latest_config.get('models', [])
+            model = next((item for item in models if item.get('key') == model_key), None)
+            if not model:
+                return jsonify({'error': 'Model not found'}), 404
+
+            if request.method == 'DELETE':
+                if model_is_in_use(latest_config, model_key):
+                    return jsonify({'error': 'Model is currently in use'}), 400
+                latest_config['models'] = [item for item in models if item.get('key') != model_key]
+                if not config_manager.save_config(latest_config):
+                    return jsonify({'error': 'Failed to delete model'}), 500
+                refresh_from_manager(config_manager)
+                return jsonify({'status': 'deleted'})
+
+            data = request.json or {}
+            model['label'] = (data.get('label') or model.get('label') or '').strip()
+            model['supports_vision'] = bool(data.get('supports_vision', model.get('supports_vision', False)))
+            model['enabled'] = bool(data.get('enabled', model.get('enabled', True)))
+
+            if not model['label']:
+                return jsonify({'error': 'Model label is required'}), 400
+            if not config_manager.save_config(latest_config):
+                return jsonify({'error': 'Failed to update model'}), 500
+            refresh_from_manager(config_manager)
+            return jsonify(model)
+
+        @self.app.route('/api/models/test', methods=['POST'])
+        def api_model_test():
+            from core.model_client import test_model_connection
+
+            _, latest_config = load_latest_config()
+            data = request.json or {}
+            provider_id = (data.get('provider_id') or '').strip()
+            model_id = (data.get('model_id') or '').strip()
+            if not provider_id or not model_id:
+                return jsonify({'error': 'provider_id and model_id are required'}), 400
+
+            result = test_model_connection(
+                latest_config,
+                provider_id,
+                model_id,
+                base_url=data.get('base_url'),
+                api_key=data.get('api_key'),
+            )
+            return jsonify(result)
         
         @self.app.route('/api/letters')
         def api_letters():
@@ -486,8 +672,12 @@ class WebUI:
                 '''
                 
                 # Run PowerShell command with hidden window
-                subprocess.run(['powershell', '-Command', ps_command], 
-                            creationflags=subprocess.CREATE_NO_WINDOW if hasattr(subprocess, 'CREATE_NO_WINDOW') else 0)
+                subprocess.run(
+                    ['powershell', '-Command', ps_command],
+                    creationflags=subprocess.CREATE_NO_WINDOW if hasattr(subprocess, 'CREATE_NO_WINDOW') else 0,
+                    timeout=8,
+                    check=False
+                )
                 
                 print("Auto-launch enabled on Windows")
                 

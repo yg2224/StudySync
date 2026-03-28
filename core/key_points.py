@@ -1,25 +1,16 @@
 # core/key_points.py
 import os
 import datetime
-import requests
-import threading
-import json
-import time
+from core.model_client import post_chat_completions, get_provider_for_model
 
 class KeyPointsExtractor:
     """Extracts key points from screenshots"""
-    
-    # Class-level flag to track if extraction is in progress
-    _extraction_in_progress = False
-    _extraction_start_time = None
-    _extraction_timeout = 600  # 10 minutes timeout
     
     def __init__(self, config, screenshots_queue):
         self.config = config
         self.screenshots_queue = screenshots_queue
         self.interval = config.get('keypoints_threshold', 30)  # Number of screenshots before extraction
         self.key_points_folder = config.get('key_points_folder', 'key_points')
-        self.api_base = "https://openrouterai.aidb.site/api/v1"
         self.last_extraction_time = None
         
         # Ensure key points directory exists
@@ -31,29 +22,10 @@ class KeyPointsExtractor:
             print("No screenshots in queue to extract points from.")
             return None
         
-        # Check if extraction is already in progress
-        if KeyPointsExtractor._extraction_in_progress:
-            print(f"Key points extraction already in progress. Started at {KeyPointsExtractor._extraction_start_time}")
-            return None
-            
         return self.extract_key_points()
     
     def check_queue(self):
         """Check if we should extract key points based on queue size"""
-        # Check if extraction is already in progress
-        if KeyPointsExtractor._extraction_in_progress:
-            # Check if extraction has been going on for too long (timeout)
-            if KeyPointsExtractor._extraction_start_time:
-                elapsed_time = time.time() - KeyPointsExtractor._extraction_start_time
-                if elapsed_time > KeyPointsExtractor._extraction_timeout:
-                    # Reset the flag if extraction has timed out
-                    print(f"Key points extraction timed out after {elapsed_time:.1f} seconds")
-                    KeyPointsExtractor._extraction_in_progress = False
-                    KeyPointsExtractor._extraction_start_time = None
-                else:
-                    # Extraction still in progress, don't start another one
-                    return None
-        
         # Update threshold from config in case it was changed
         self.interval = self.config.get('keypoints_threshold', 30)
         
@@ -66,34 +38,18 @@ class KeyPointsExtractor:
         if not self.screenshots_queue:
             return None
         
-        # Set extraction in progress flag
-        KeyPointsExtractor._extraction_in_progress = True
-        KeyPointsExtractor._extraction_start_time = time.time()
-        
         timestamp = datetime.datetime.now().strftime("%Y%m%d_%H%M%S")
         
+        # Prepare the text content from all screenshots in the queue
+        all_texts = []
+        for item in self.screenshots_queue:
+            all_texts.append(f"[{item['timestamp']}]\n{item['text_content']}")
+        
+        combined_text = "\n\n====================\n\n".join(all_texts)
+        
         try:
-            # Prepare the text content from all screenshots in the queue
-            all_texts = []
-            for item in self.screenshots_queue:
-                all_texts.append(f"[{item['timestamp']}]\n{item['text_content']}")
-            
-            combined_text = "\n\n====================\n\n".join(all_texts)
-            
-            # Get API key from config
-            api_key = self.config.get('openrouter_api_key', '')
-            if not api_key:
-                KeyPointsExtractor._extraction_in_progress = False
-                KeyPointsExtractor._extraction_start_time = None
-                raise Exception("OpenRouter API key not configured")
-            
             # Get model from config
             model = self.config.get('keypoints_model', 'openai/o3-mini')
-            
-            headers = {
-                "Authorization": f"Bearer {api_key}",
-                "Content-Type": "application/json"
-            }
             
             prompt = f"""
             You are the user's personal secretary. I'm going to provide you with text extracted from several screenshots taken over time.
@@ -107,49 +63,41 @@ class KeyPointsExtractor:
             
             {combined_text}
             """
-            
-            payload = {
-                "model": model,
-                "messages": [
-                    {"role": "user", "content": prompt}
-                ]
-            }
-            
-            result = self._make_key_points_request(payload, headers, timestamp)
-            
-            # Clear the flag when done
-            KeyPointsExtractor._extraction_in_progress = False
-            KeyPointsExtractor._extraction_start_time = None
-            
-            return result
+
+            return self._make_key_points_request(prompt, model, timestamp)
                 
         except Exception as e:
-            # Clear the flag on exception
-            KeyPointsExtractor._extraction_in_progress = False
-            KeyPointsExtractor._extraction_start_time = None
             print(f"Error during key points extraction: {e}")
             return None
     
-    def _make_key_points_request(self, payload, headers, timestamp):
+    def _make_key_points_request(self, prompt, model, timestamp):
         """Make the API request with fallback to alternative models"""
         try:
-            response = requests.post(f"{self.api_base}/chat/completions", headers=headers, json=payload)
+            messages = [{"role": "user", "content": prompt}]
+            response = post_chat_completions(self.config, model, messages, timeout=120)
             
             if response.status_code == 200:
                 response_data = response.json()
-                key_points = response_data["choices"][0]["message"]["content"]
-                return self._save_key_points(key_points, timestamp)
+                choices = response_data.get("choices") or []
+                if choices and choices[0].get("message"):
+                    key_points = choices[0]["message"].get("content", "")
+                    if key_points:
+                        return self._save_key_points(key_points, timestamp)
+                print(f"Key points empty response: {response_data}")
+                return self._try_fallback_models(prompt, model, timestamp)
             else:
                 # Try fallback models
-                return self._try_fallback_models(payload, headers, timestamp)
+                provider = get_provider_for_model(self.config, model)
+                provider_name = provider.get("label") or provider.get("id") or "unknown"
+                print(f"Key points extraction failed via {provider_name} (status {response.status_code}): {response.text}")
+                return self._try_fallback_models(prompt, model, timestamp)
                 
         except Exception as e:
             print(f"Error in key points API request: {e}")
-            return self._try_fallback_models(payload, headers, timestamp)
+            return self._try_fallback_models(prompt, model, timestamp)
     
-    def _try_fallback_models(self, payload, headers, timestamp):
+    def _try_fallback_models(self, prompt, current_model, timestamp):
         """Try alternative models if the primary model fails"""
-        current_model = payload["model"]
         alternative_models = self.config.get('alternative_models', {}).get('keypoints', [])
         
         for model in alternative_models:
@@ -159,14 +107,20 @@ class KeyPointsExtractor:
                 
             try:
                 print(f"Trying fallback model for key points: {model}")
-                payload["model"] = model
-                
-                response = requests.post(f"{self.api_base}/chat/completions", headers=headers, json=payload)
+                messages = [{"role": "user", "content": prompt}]
+                response = post_chat_completions(self.config, model, messages, timeout=120)
                 
                 if response.status_code == 200:
                     response_data = response.json()
-                    key_points = response_data["choices"][0]["message"]["content"]
-                    return self._save_key_points(key_points, timestamp)
+                    choices = response_data.get("choices") or []
+                    if choices and choices[0].get("message"):
+                        key_points = choices[0]["message"].get("content", "")
+                        if key_points:
+                            return self._save_key_points(key_points, timestamp)
+                    print(f"Fallback key points model returned empty response: {response_data}")
+                provider = get_provider_for_model(self.config, model)
+                provider_name = provider.get("label") or provider.get("id") or "unknown"
+                print(f"Fallback key points model failed via {provider_name} (status {response.status_code}): {response.text}")
             except Exception as e:
                 print(f"Error with fallback model {model}: {e}")
         

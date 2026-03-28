@@ -504,6 +504,66 @@
             outline: none;
             border-color: var(--primary-color);
         }
+
+        .registry-list {
+            display: grid;
+            gap: 12px;
+            margin-top: 15px;
+        }
+
+        .registry-card {
+            background-color: var(--bg-color);
+            border: 1px solid var(--border-color);
+            border-radius: 8px;
+            padding: 14px;
+        }
+
+        .registry-card-header {
+            display: flex;
+            justify-content: space-between;
+            align-items: flex-start;
+            gap: 12px;
+        }
+
+        .registry-card-title {
+            font-weight: bold;
+            color: var(--primary-color);
+        }
+
+        .registry-meta {
+            margin-top: 6px;
+            font-size: 0.9rem;
+            opacity: 0.85;
+            word-break: break-all;
+        }
+
+        .registry-actions {
+            display: flex;
+            gap: 8px;
+            flex-wrap: wrap;
+        }
+
+        .btn-small {
+            padding: 8px 12px;
+            font-size: 0.9rem;
+        }
+
+        .badge {
+            display: inline-block;
+            padding: 4px 8px;
+            border-radius: 999px;
+            font-size: 0.75rem;
+            background-color: var(--hover-color);
+            margin-right: 8px;
+        }
+
+        .empty-state {
+            padding: 16px;
+            border: 1px dashed var(--border-color);
+            border-radius: 8px;
+            color: var(--text-color);
+            opacity: 0.7;
+        }
     </style>
 </head>
 <body>
@@ -642,14 +702,66 @@
                 <!-- AI Models Settings Pane -->
                 <div class="settings-pane" id="models-pane">
                     <div class="form-group">
+                        <h3 class="section-header">Provider Registry</h3>
+                        <div class="form-group">
+                            <div id="provider-form">
+                                <div class="folder-browser">
+                                    <input type="text" id="provider-id" class="form-control" placeholder="provider id, e.g. custom-openai">
+                                    <input type="text" id="provider-label" class="form-control" placeholder="Provider display name">
+                                </div>
+                                <div class="folder-browser" style="margin-top: 10px;">
+                                    <input type="text" id="provider-base-url" class="form-control" placeholder="https://example.com/v1">
+                                    <input type="password" id="provider-api-key" class="form-control" placeholder="API key">
+                                </div>
+                                <div class="toggle-container" style="margin-top: 12px;">
+                                    <span class="toggle-label">Enabled</span>
+                                    <label class="switch">
+                                        <input type="checkbox" id="provider-enabled" checked>
+                                        <span class="slider"></span>
+                                    </label>
+                                    <button type="button" class="btn btn-accent" id="save-provider-btn">Save Provider</button>
+                                </div>
+                            </div>
+                            <span class="help-text">Providers store `base URL` and `API key`. One provider can serve multiple models.</span>
+                        </div>
+                        <div id="model-providers"></div>
+                    </div>
+
+                    <div class="form-group">
+                        <h3 class="section-header">Model Registry</h3>
+                        <div class="form-group">
+                            <div id="model-form">
+                                <div class="folder-browser">
+                                    <select id="model-provider-select" class="form-control"></select>
+                                    <input type="text" id="model-label" class="form-control" placeholder="Model display name">
+                                </div>
+                                <div class="folder-browser" style="margin-top: 10px;">
+                                    <input type="text" id="model-id-input" class="form-control" placeholder="model id, e.g. openai/gpt-4.1-mini">
+                                    <button type="button" class="btn btn-accent" id="save-model-btn">Save Model</button>
+                                </div>
+                                <div class="toggle-container" style="margin-top: 12px;">
+                                    <span class="toggle-label">Vision Support</span>
+                                    <label class="switch">
+                                        <input type="checkbox" id="model-supports-vision">
+                                        <span class="slider"></span>
+                                    </label>
+                                    <span class="toggle-label">Enabled</span>
+                                    <label class="switch">
+                                        <input type="checkbox" id="model-enabled" checked>
+                                        <span class="slider"></span>
+                                    </label>
+                                </div>
+                            </div>
+                            <span class="help-text">Models belong to a provider. You can test each model before assigning it to a task.</span>
+                        </div>
+                        <div id="model-registry"></div>
+                    </div>
+
+                    <div class="form-group">
+                        <h3 class="section-header">Task Model Binding</h3>
                         <label for="screenshot-model">Screenshot Text Extraction Model</label>
                         <div class="select-wrapper">
-                            <select id="screenshot-model" class="form-control">
-                                <option value="google/gemma-3-27b-it" {% if config.screenshot_model == 'google/gemma-3-27b-it' %}selected{% endif %}>Gemma 3 (27B)</option>
-                                <option value="openai/gpt-4o" {% if config.screenshot_model == 'openai/gpt-4o' %}selected{% endif %}>GPT-4o</option>
-                                <option value="openai/gpt-4o-mini" {% if config.screenshot_model == 'openai/gpt-4o-mini' %}selected{% endif %}>GPT-4o Mini</option>
-                                <option value="anthropic/claude-3-7-sonnet" {% if config.screenshot_model == 'anthropic/claude-3-7-sonnet' %}selected{% endif %}>Claude 3.7 Sonnet</option>
-                            </select>
+                            <select id="screenshot-model" class="form-control"></select>
                         </div>
                         <span class="help-text">AI model used to extract text from screenshots.</span>
                     </div>
@@ -657,14 +769,7 @@
                     <div class="form-group">
                         <label for="keypoints-model">Key Points Extraction Model</label>
                         <div class="select-wrapper">
-                            <select id="keypoints-model" class="form-control">
-                                <option value="openai/o3-mini" {% if config.keypoints_model == 'openai/o3-mini' %}selected{% endif %}>OpenAI O3 Mini</option>
-                                <option value="google/gemma-3-27b-it" {% if config.keypoints_model == 'google/gemma-3-27b-it' %}selected{% endif %}>Gemma 3 (27B)</option>
-                                <option value="openai/gpt-4o" {% if config.keypoints_model == 'openai/gpt-4o' %}selected{% endif %}>GPT-4o</option>
-                                <option value="openai/gpt-4o-mini" {% if config.keypoints_model == 'openai/gpt-4o-mini' %}selected{% endif %}>GPT-4o Mini</option>
-                                <option value="anthropic/claude-3-7-sonnet" {% if config.keypoints_model == 'anthropic/claude-3-7-sonnet' %}selected{% endif %}>Claude 3.7 Sonnet</option>
-                                <option value="deepseek/deepseek-r1" {% if config.keypoints_model == 'deepseek/deepseek-r1' %}selected{% endif %}>Deepseek R1</option>
-                            </select>
+                            <select id="keypoints-model" class="form-control"></select>
                         </div>
                         <span class="help-text">AI model used to extract key points from your screenshots.</span>
                     </div>
@@ -672,22 +777,9 @@
                     <div class="form-group">
                         <label for="letter-model">Letter Generation Model</label>
                         <div class="select-wrapper">
-                            <select id="letter-model" class="form-control">
-                                <option value="anthropic/claude-3-7-sonnet" {% if config.letter_model == 'anthropic/claude-3-7-sonnet' %}selected{% endif %}>Claude 3.7 Sonnet</option>
-                                <option value="openai/o3-mini" {% if config.letter_model == 'openai/o3-mini' %}selected{% endif %}>OpenAI O3 Mini</option>
-                                <option value="openai/gpt-4o" {% if config.letter_model == 'openai/gpt-4o' %}selected{% endif %}>GPT-4o</option>
-                                <option value="openai/gpt-4o-mini" {% if config.letter_model == 'openai/gpt-4o-mini' %}selected{% endif %}>GPT-4o Mini</option>
-                                <option value="google/gemma-3-27b-it" {% if config.letter_model == 'google/gemma-3-27b-it' %}selected{% endif %}>Gemma 3 (27B)</option>
-                                <option value="deepseek/deepseek-r1" {% if config.letter_model == 'deepseek/deepseek-r1' %}selected{% endif %}>Deepseek R1</option>
-                            </select>
+                            <select id="letter-model" class="form-control"></select>
                         </div>
                         <span class="help-text">AI model used to generate your learning summary letters.</span>
-                    </div>
-                    
-                    <div class="form-group">
-                        <label for="openrouter-api-key">OpenRouter API Key</label>
-                        <input type="password" id="openrouter-api-key" class="form-control" placeholder="Enter your OpenRouter API key" value="{{ config.openrouter_api_key }}">
-                        <span class="help-text">Required for letter generation and screenshots processing. <a href="https://openrouter.ai/keys" target="_blank" style="color: var(--secondary-color);">Get an API key</a></span>
                     </div>
                 </div>
                 
@@ -754,13 +846,28 @@
         const localFolderInput = document.getElementById('local-folder');
         const letterStyleInput = document.getElementById('letter-style');
         const letterLanguageInput = document.getElementById('letter-language');
-        const openrouterApiKeyInput = document.getElementById('openrouter-api-key');
         const resetBtn = document.getElementById('reset-btn');
         const notificationEl = document.getElementById('notification');
         const themeOptions = document.querySelectorAll('.theme-option');
         const iconOptions = document.querySelectorAll('.icon-option');
         const settingsTabs = document.querySelectorAll('.settings-tab');
         const settingsPanes = document.querySelectorAll('.settings-pane');
+        const providerForm = document.getElementById('provider-form');
+        const providerIdInput = document.getElementById('provider-id');
+        const providerLabelInput = document.getElementById('provider-label');
+        const providerBaseUrlInput = document.getElementById('provider-base-url');
+        const providerApiKeyInput = document.getElementById('provider-api-key');
+        const providerEnabledInput = document.getElementById('provider-enabled');
+        const saveProviderBtn = document.getElementById('save-provider-btn');
+        const modelProvidersContainer = document.getElementById('model-providers');
+        const modelForm = document.getElementById('model-form');
+        const modelProviderSelect = document.getElementById('model-provider-select');
+        const modelLabelInput = document.getElementById('model-label');
+        const modelIdInput = document.getElementById('model-id-input');
+        const modelSupportsVisionInput = document.getElementById('model-supports-vision');
+        const modelEnabledInput = document.getElementById('model-enabled');
+        const saveModelBtn = document.getElementById('save-model-btn');
+        const modelRegistryContainer = document.getElementById('model-registry');
         
         // New settings elements
         const screenshotIntervalInput = document.getElementById('screenshot-interval');
@@ -785,28 +892,35 @@
             localFolder: "{{ config.local_folder }}",
             letterStyle: "{{ config.letter_style }}",
             letterLanguage: "{{ config.letter_language }}",
-            openrouterApiKey: "{{ config.openrouter_api_key }}",
             appIcon: "{{ config.app_icon or 'lightbulb' }}",
             screenshotInterval: {{ config.screenshot_interval or 120 }},
             keypointsThreshold: {{ config.keypoints_threshold or 30 }},
             screenshotRetention: {{ config.screenshot_retention_days or 7 }},
             letterGenerationTime: "{{ config.letter_generation_time or '21:00' }}",
             syncFrequency: {{ config.sync_frequency_minutes or 15 }},
-            screenshotModel: "{{ config.screenshot_model or 'google/gemma-3-27b-it' }}",
-            keypointsModel: "{{ config.keypoints_model or 'openai/o3-mini' }}",
-            letterModel: "{{ config.letter_model or 'anthropic/claude-3-7-sonnet' }}"
+            screenshotModel: "{{ config.screenshot_model or 'openrouter::openai/gpt-4o-mini' }}",
+            keypointsModel: "{{ config.keypoints_model or 'openrouter::openai/gpt-4o-mini' }}",
+            letterModel: "{{ config.letter_model or 'openrouter::openai/gpt-4o-mini' }}"
         };
+        let providersState = {{ (config.providers or []) | tojson }};
+        let modelsState = {{ (config.models or []) | tojson }};
         
         // Event listeners
         document.addEventListener('DOMContentLoaded', () => {
             settingsForm.addEventListener('submit', saveSettings);
             resetBtn.addEventListener('click', resetForm);
+            saveProviderBtn.addEventListener('click', saveProvider);
+            saveModelBtn.addEventListener('click', saveModel);
             
             // Initialize theme
             initTheme();
             
             // Initialize icon
             initIcon();
+            initializeModelRegistry().catch(error => {
+                console.error('Error initializing model registry:', error);
+                showNotification('Failed to load providers and models', true);
+            });
             
             // Theme switcher
             themeOptions.forEach(option => {
@@ -849,6 +963,347 @@
                 syncFrequencyValue.textContent = `${syncFrequencyInput.value} minutes`;
             });
         });
+
+        async function initializeModelRegistry() {
+            await refreshModelRegistry();
+            resetProviderForm();
+            resetModelForm();
+        }
+
+        async function refreshModelRegistry() {
+            const [providersResponse, modelsResponse] = await Promise.all([
+                fetch(`${API_BASE}/model-providers`),
+                fetch(`${API_BASE}/models`)
+            ]);
+
+            providersState = await providersResponse.json();
+            modelsState = await modelsResponse.json();
+            renderProviderOptions();
+            renderProviderRegistry();
+            renderModelRegistry();
+            renderTaskModelSelects();
+        }
+
+        function getProviderById(providerId) {
+            return providersState.find(provider => provider.id === providerId) || null;
+        }
+
+        function getModelByKey(modelKey) {
+            return modelsState.find(model => model.key === modelKey) || null;
+        }
+
+        function getEnabledModels() {
+            return modelsState.filter(model => model.enabled !== false);
+        }
+
+        function formatModelOption(model) {
+            const provider = getProviderById(model.provider_id);
+            const providerName = provider ? provider.label : model.provider_id;
+            return `${model.label} | ${providerName} | ${model.model_id}`;
+        }
+
+        function renderProviderOptions() {
+            modelProviderSelect.innerHTML = '';
+            providersState.forEach(provider => {
+                const option = document.createElement('option');
+                option.value = provider.id;
+                option.textContent = `${provider.label} (${provider.id})`;
+                modelProviderSelect.appendChild(option);
+            });
+        }
+
+        function renderTaskModelSelects() {
+            const enabledModels = getEnabledModels();
+            const targetSelects = [
+                { element: screenshotModelSelect, selected: originalValues.screenshotModel },
+                { element: keypointsModelSelect, selected: originalValues.keypointsModel },
+                { element: letterModelSelect, selected: originalValues.letterModel }
+            ];
+
+            targetSelects.forEach(({ element, selected }) => {
+                element.innerHTML = '';
+                enabledModels.forEach(model => {
+                    const option = document.createElement('option');
+                    option.value = model.key;
+                    option.textContent = formatModelOption(model);
+                    if (model.key === selected) {
+                        option.selected = true;
+                    }
+                    element.appendChild(option);
+                });
+            });
+        }
+
+        function renderProviderRegistry() {
+            if (!providersState.length) {
+                modelProvidersContainer.innerHTML = '<div class="empty-state">No providers configured yet.</div>';
+                return;
+            }
+
+            modelProvidersContainer.innerHTML = `
+                <div class="registry-list">
+                    ${providersState.map(provider => `
+                        <div class="registry-card">
+                            <div class="registry-card-header">
+                                <div>
+                                    <div class="registry-card-title">${provider.label}</div>
+                                    <div class="registry-meta">${provider.id}</div>
+                                    <div class="registry-meta">${provider.base_url || 'No base URL configured'}</div>
+                                    <div class="registry-meta">
+                                        <span class="badge">${provider.enabled ? 'Enabled' : 'Disabled'}</span>
+                                        <span class="badge">${provider.is_builtin ? 'Built-in' : 'Custom'}</span>
+                                    </div>
+                                </div>
+                                <div class="registry-actions">
+                                    <button type="button" class="btn btn-small btn-accent provider-edit-btn" data-provider-id="${provider.id}">Edit</button>
+                                    <button type="button" class="btn btn-small btn-danger provider-delete-btn" data-provider-id="${provider.id}">Delete</button>
+                                </div>
+                            </div>
+                        </div>
+                    `).join('')}
+                </div>
+            `;
+
+            modelProvidersContainer.querySelectorAll('.provider-edit-btn').forEach(button => {
+                button.addEventListener('click', () => fillProviderForm(button.dataset.providerId));
+            });
+            modelProvidersContainer.querySelectorAll('.provider-delete-btn').forEach(button => {
+                button.addEventListener('click', () => deleteProvider(button.dataset.providerId));
+            });
+        }
+
+        function renderModelRegistry() {
+            if (!modelsState.length) {
+                modelRegistryContainer.innerHTML = '<div class="empty-state">No models configured yet.</div>';
+                return;
+            }
+
+            modelRegistryContainer.innerHTML = `
+                <div class="registry-list">
+                    ${modelsState.map(model => {
+                        const provider = getProviderById(model.provider_id);
+                        return `
+                            <div class="registry-card">
+                                <div class="registry-card-header">
+                                    <div>
+                                        <div class="registry-card-title">${model.label}</div>
+                                        <div class="registry-meta">${model.model_id}</div>
+                                        <div class="registry-meta">${provider ? provider.label : model.provider_id}</div>
+                                        <div class="registry-meta">
+                                            <span class="badge">${model.enabled ? 'Enabled' : 'Disabled'}</span>
+                                            <span class="badge">${model.supports_vision ? 'Vision' : 'Text'}</span>
+                                        </div>
+                                    </div>
+                                    <div class="registry-actions">
+                                        <button type="button" class="btn btn-small btn-accent test-model-btn" data-model-key="${model.key}">Test</button>
+                                        <button type="button" class="btn btn-small btn-accent model-edit-btn" data-model-key="${model.key}">Edit</button>
+                                        <button type="button" class="btn btn-small btn-danger model-delete-btn" data-model-key="${model.key}">Delete</button>
+                                    </div>
+                                </div>
+                            </div>
+                        `;
+                    }).join('')}
+                </div>
+            `;
+
+            modelRegistryContainer.querySelectorAll('.test-model-btn').forEach(button => {
+                button.addEventListener('click', () => testModel(button.dataset.modelKey, button));
+            });
+            modelRegistryContainer.querySelectorAll('.model-edit-btn').forEach(button => {
+                button.addEventListener('click', () => fillModelForm(button.dataset.modelKey));
+            });
+            modelRegistryContainer.querySelectorAll('.model-delete-btn').forEach(button => {
+                button.addEventListener('click', () => deleteModel(button.dataset.modelKey));
+            });
+        }
+
+        function fillProviderForm(providerId) {
+            const provider = getProviderById(providerId);
+            if (!provider) {
+                return;
+            }
+
+            providerForm.dataset.editingId = provider.id;
+            providerIdInput.value = provider.id;
+            providerIdInput.disabled = true;
+            providerLabelInput.value = provider.label || '';
+            providerBaseUrlInput.value = provider.base_url || '';
+            providerApiKeyInput.value = provider.api_key || '';
+            providerEnabledInput.checked = provider.enabled !== false;
+            saveProviderBtn.textContent = 'Update Provider';
+        }
+
+        function resetProviderForm() {
+            providerForm.dataset.editingId = '';
+            providerIdInput.disabled = false;
+            providerIdInput.value = '';
+            providerLabelInput.value = '';
+            providerBaseUrlInput.value = '';
+            providerApiKeyInput.value = '';
+            providerEnabledInput.checked = true;
+            saveProviderBtn.textContent = 'Save Provider';
+        }
+
+        function fillModelForm(modelKey) {
+            const model = getModelByKey(modelKey);
+            if (!model) {
+                return;
+            }
+
+            modelForm.dataset.editingKey = model.key;
+            modelProviderSelect.value = model.provider_id;
+            modelLabelInput.value = model.label || '';
+            modelIdInput.value = model.model_id || '';
+            modelIdInput.disabled = true;
+            modelSupportsVisionInput.checked = !!model.supports_vision;
+            modelEnabledInput.checked = model.enabled !== false;
+            saveModelBtn.textContent = 'Update Model';
+        }
+
+        function resetModelForm() {
+            modelForm.dataset.editingKey = '';
+            modelLabelInput.value = '';
+            modelIdInput.value = '';
+            modelIdInput.disabled = false;
+            modelEnabledInput.checked = true;
+            modelSupportsVisionInput.checked = false;
+            if (providersState.length) {
+                modelProviderSelect.value = providersState[0].id;
+            }
+            saveModelBtn.textContent = 'Save Model';
+        }
+
+        async function saveProvider(event) {
+            event.preventDefault();
+            const editingId = providerForm.dataset.editingId;
+            const payload = {
+                id: providerIdInput.value.trim(),
+                label: providerLabelInput.value.trim(),
+                base_url: providerBaseUrlInput.value.trim(),
+                api_key: providerApiKeyInput.value.trim(),
+                enabled: providerEnabledInput.checked
+            };
+
+            const url = editingId ? `${API_BASE}/model-providers/${editingId}` : `${API_BASE}/model-providers`;
+            const method = editingId ? 'PUT' : 'POST';
+            const response = await fetch(url, {
+                method,
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify(payload)
+            });
+            const result = await response.json();
+            if (!response.ok || result.error) {
+                showNotification(result.error || 'Failed to save provider', true);
+                return;
+            }
+
+            await refreshModelRegistry();
+            resetProviderForm();
+            showNotification(editingId ? 'Provider updated' : 'Provider created');
+        }
+
+        async function saveModel(event) {
+            event.preventDefault();
+            const editingKey = modelForm.dataset.editingKey;
+            const payload = {
+                provider_id: modelProviderSelect.value,
+                model_id: modelIdInput.value.trim(),
+                label: modelLabelInput.value.trim(),
+                supports_vision: modelSupportsVisionInput.checked,
+                enabled: modelEnabledInput.checked
+            };
+
+            const url = editingKey ? `${API_BASE}/models/${encodeURIComponent(editingKey)}` : `${API_BASE}/models`;
+            const method = editingKey ? 'PUT' : 'POST';
+            const response = await fetch(url, {
+                method,
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify(payload)
+            });
+            const result = await response.json();
+            if (!response.ok || result.error) {
+                showNotification(result.error || 'Failed to save model', true);
+                return;
+            }
+
+            await refreshModelRegistry();
+            resetModelForm();
+            showNotification(editingKey ? 'Model updated' : 'Model created');
+        }
+
+        async function deleteProvider(providerId) {
+            if (!window.confirm(`Delete provider ${providerId}?`)) {
+                return;
+            }
+
+            const response = await fetch(`${API_BASE}/model-providers/${providerId}`, { method: 'DELETE' });
+            const result = await response.json();
+            if (!response.ok || result.error) {
+                showNotification(result.error || 'Failed to delete provider', true);
+                return;
+            }
+
+            await refreshModelRegistry();
+            resetProviderForm();
+            showNotification('Provider deleted');
+        }
+
+        async function deleteModel(modelKey) {
+            if (!window.confirm(`Delete model ${modelKey}?`)) {
+                return;
+            }
+
+            const response = await fetch(`${API_BASE}/models/${encodeURIComponent(modelKey)}`, { method: 'DELETE' });
+            const result = await response.json();
+            if (!response.ok || result.error) {
+                showNotification(result.error || 'Failed to delete model', true);
+                return;
+            }
+
+            await refreshModelRegistry();
+            resetModelForm();
+            showNotification('Model deleted');
+        }
+
+        async function testModel(modelKey, button) {
+            const model = getModelByKey(modelKey);
+            if (!model) {
+                showNotification('Model not found', true);
+                return;
+            }
+
+            const originalLabel = button.textContent;
+            button.disabled = true;
+            button.textContent = 'Testing...';
+
+            try {
+                const response = await fetch(`${API_BASE}/models/test`, {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({
+                        provider_id: model.provider_id,
+                        model_id: model.model_id
+                    })
+                });
+                const result = await response.json();
+                if (!response.ok || result.error) {
+                    showNotification(result.error || 'Model test failed', true);
+                    return;
+                }
+
+                if (result.ok) {
+                    showNotification(`Model ready: ${result.raw_preview || 'OK'} (${result.latency_ms} ms)`);
+                } else {
+                    showNotification(`${result.error_type || 'error'}: ${result.message || 'test failed'}`, true);
+                }
+            } catch (error) {
+                console.error('Error testing model:', error);
+                showNotification('Model test failed', true);
+            } finally {
+                button.disabled = false;
+                button.textContent = originalLabel;
+            }
+        }
         
         // Set active tab
         function setActiveTab(tabId) {
@@ -929,7 +1384,6 @@
                 local_folder: localFolderInput.value.trim(),
                 letter_style: letterStyleInput.value.trim(),
                 letter_language: letterLanguageInput.value.trim(),
-                openrouter_api_key: openrouterApiKeyInput.value.trim(),
                 app_icon: localStorage.getItem('nova-icon') || 'lightbulb',
                 screenshot_interval: parseInt(screenshotIntervalInput.value),
                 keypoints_threshold: parseInt(keypointsThresholdInput.value),
@@ -966,7 +1420,6 @@
                         localFolder: data.local_folder,
                         letterStyle: data.letter_style,
                         letterLanguage: data.letter_language,
-                        openrouterApiKey: data.openrouter_api_key,
                         appIcon: data.app_icon,
                         screenshotInterval: data.screenshot_interval,
                         keypointsThreshold: data.keypoints_threshold,
@@ -993,7 +1446,6 @@
             localFolderInput.value = originalValues.localFolder;
             letterStyleInput.value = originalValues.letterStyle;
             letterLanguageInput.value = originalValues.letterLanguage;
-            openrouterApiKeyInput.value = originalValues.openrouterApiKey;
             
             // Reset new input values
             screenshotIntervalInput.value = originalValues.screenshotInterval;
@@ -1016,6 +1468,8 @@
             
             // Reset icon
             setIcon(originalValues.appIcon);
+            resetProviderForm();
+            resetModelForm();
             
             showNotification('Form reset to saved values');
         }

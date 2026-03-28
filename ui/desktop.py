@@ -623,23 +623,25 @@ class DesktopUI:
             self._key_points_lock = threading.Lock()
         if not hasattr(self, '_key_points_in_progress'):
             self._key_points_in_progress = False
+
+    def _refresh_key_points_runtime(self):
+        """Refresh key points queue and threshold from the latest config."""
+        self._ensure_key_points_runtime_state()
+        queue = self.screenshot_manager.get_queue()
+        threshold = self.key_points_extractor.config.get('keypoints_threshold', self.key_points_extractor.interval)
+        self.key_points_extractor.screenshots_queue = queue
+        self.key_points_extractor.interval = threshold
+        return queue, threshold
     
     def check_key_points(self):
         """Check if key points should be extracted based on queue size"""
         if self.stop_event.is_set():
             return
 
-        self._ensure_key_points_runtime_state()
-            
-        # Get the current queue
-        queue = self.screenshot_manager.get_queue()
-        
-        # Update the key_points_extractor's queue reference
-        self.key_points_extractor.screenshots_queue = queue
-        self.key_points_extractor.interval = self.key_points_extractor.config.get('keypoints_threshold', self.key_points_extractor.interval)
+        queue, threshold = self._refresh_key_points_runtime()
         
         # Check if we have enough screenshots to extract key points
-        if len(queue) < self.key_points_extractor.interval:
+        if len(queue) < threshold:
             return
 
         with self._key_points_lock:
@@ -670,9 +672,7 @@ class DesktopUI:
                 with self._key_points_lock:
                     self._key_points_in_progress = False
 
-        thread = threading.Thread(target=extract_thread)
-        thread.daemon = True
-        thread.start()
+        threading.Thread(target=extract_thread, daemon=True).start()
 
     def show(self):
         """Show the main window"""
@@ -758,15 +758,13 @@ class DesktopUI:
     
     def update_ui(self):
         """Update the UI with current status"""
-        self._ensure_key_points_runtime_state()
+        queue, queue_target = self._refresh_key_points_runtime()
 
         # Update the latest activity
         self.window.update_latest_activity(self.action_history)
         
         # Update status with constant color (no color changes)
-        pending_count = len(self.screenshot_manager.get_queue())
-        self.key_points_extractor.interval = self.key_points_extractor.config.get('keypoints_threshold', self.key_points_extractor.interval)
-        queue_target = getattr(self.key_points_extractor, 'interval', 30)
+        pending_count = len(queue)
         next_letter_time = self._get_next_letter_time()
         status_parts = [f"Screenshots: {pending_count}/{queue_target}"]
         if self._key_points_in_progress:

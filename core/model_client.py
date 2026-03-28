@@ -7,6 +7,9 @@ import requests
 from data.config_runtime import build_model_key, find_model, find_provider, migrate_model_selection
 
 
+MODEL_TEST_MESSAGE = [{"role": "user", "content": "Reply with OK only."}]
+
+
 def resolve_model_selection(config, selected_value):
     """把选择值解析成模型与供应商。"""
     model_key = migrate_model_selection(selected_value)
@@ -63,123 +66,62 @@ def test_model_connection(config, provider_id, model_id, base_url=None, api_key=
     provider = find_provider(config, provider_id)
 
     if not provider:
-        return _build_test_result(
-            ok=False,
-            provider_id=provider_id,
-            model_id=model_id,
-            started_at=started_at,
-            error_type="config_error",
-            message="Provider not found",
+        return _build_test_error(provider_id, model_id, started_at, "config_error", "Provider not found")
+
+    effective_provider = _build_effective_provider(provider, base_url=base_url, api_key=api_key)
+    missing_field = _get_missing_provider_field(effective_provider)
+    if missing_field:
+        return _build_test_error(
+            provider_id,
+            model_id,
+            started_at,
+            "config_error",
+            f"{missing_field} not configured",
         )
 
-    effective_provider = dict(provider)
-    if base_url is not None:
-        effective_provider["base_url"] = base_url
-    if api_key is not None:
-        effective_provider["api_key"] = api_key
-
-    if not (effective_provider.get("api_key") or "").strip():
-        return _build_test_result(
-            ok=False,
-            provider_id=provider_id,
-            model_id=model_id,
-            started_at=started_at,
-            error_type="config_error",
-            message="API key not configured",
-        )
-
-    if not (effective_provider.get("base_url") or "").strip():
-        return _build_test_result(
-            ok=False,
-            provider_id=provider_id,
-            model_id=model_id,
-            started_at=started_at,
-            error_type="config_error",
-            message="Base URL not configured",
-        )
-
-    runtime_config = dict(config)
-    runtime_config["providers"] = [
-        effective_provider if item.get("id") == provider_id else item for item in config.get("providers", [])
-    ]
+    runtime_config = _build_runtime_test_config(config, provider_id, effective_provider)
 
     try:
         response = post_chat_completions(
             runtime_config,
             model_key,
-            [{"role": "user", "content": "Reply with OK only."}],
+            MODEL_TEST_MESSAGE,
             timeout=timeout,
         )
         latency_ms = int((time.perf_counter() - started_at) * 1000)
         payload = response.json()
         if response.status_code != 200:
-            return {
-                "ok": False,
-                "provider_id": provider_id,
-                "model_id": model_id,
-                "status_code": response.status_code,
-                "latency_ms": latency_ms,
-                "error_type": _classify_http_error(response.status_code),
-                "message": response.text[:300],
-            }
+            return _build_http_error_result(provider_id, model_id, latency_ms, response)
 
         content = _extract_content(payload)
         if not content:
-            return {
-                "ok": False,
-                "provider_id": provider_id,
-                "model_id": model_id,
-                "status_code": response.status_code,
-                "latency_ms": latency_ms,
-                "error_type": "bad_response",
-                "message": "Empty response content",
-            }
+            return _build_test_result(
+                ok=False,
+                provider_id=provider_id,
+                model_id=model_id,
+                latency_ms=latency_ms,
+                status_code=response.status_code,
+                error_type="bad_response",
+                message="Empty response content",
+            )
 
-        return {
-            "ok": True,
-            "provider_id": provider_id,
-            "model_id": model_id,
-            "status_code": response.status_code,
-            "latency_ms": latency_ms,
-            "message": content,
-            "raw_preview": content[:200],
-        }
+        return _build_test_result(
+            ok=True,
+            provider_id=provider_id,
+            model_id=model_id,
+            latency_ms=latency_ms,
+            status_code=response.status_code,
+            message=content,
+            raw_preview=content[:200],
+        )
     except requests.exceptions.Timeout:
-        return _build_test_result(
-            ok=False,
-            provider_id=provider_id,
-            model_id=model_id,
-            started_at=started_at,
-            error_type="timeout",
-            message="Request timed out",
-        )
+        return _build_test_error(provider_id, model_id, started_at, "timeout", "Request timed out")
     except requests.exceptions.RequestException as exc:
-        return _build_test_result(
-            ok=False,
-            provider_id=provider_id,
-            model_id=model_id,
-            started_at=started_at,
-            error_type="network_error",
-            message=str(exc),
-        )
+        return _build_test_error(provider_id, model_id, started_at, "network_error", str(exc))
     except ValueError as exc:
-        return _build_test_result(
-            ok=False,
-            provider_id=provider_id,
-            model_id=model_id,
-            started_at=started_at,
-            error_type="config_error",
-            message=str(exc),
-        )
+        return _build_test_error(provider_id, model_id, started_at, "config_error", str(exc))
     except Exception as exc:
-        return _build_test_result(
-            ok=False,
-            provider_id=provider_id,
-            model_id=model_id,
-            started_at=started_at,
-            error_type="bad_response",
-            message=str(exc),
-        )
+        return _build_test_error(provider_id, model_id, started_at, "bad_response", str(exc))
 
 
 def _extract_content(payload):
@@ -204,17 +146,77 @@ def _classify_http_error(status_code):
     return "http_error"
 
 
-def _build_test_result(ok, provider_id, model_id, started_at, error_type=None, message=""):
+def _build_effective_provider(provider, base_url=None, api_key=None):
+    """Build a provider object with optional runtime overrides."""
+    effective_provider = dict(provider)
+    if base_url is not None:
+        effective_provider["base_url"] = base_url
+    if api_key is not None:
+        effective_provider["api_key"] = api_key
+    return effective_provider
+
+
+def _build_runtime_test_config(config, provider_id, effective_provider):
+    """Clone config with the runtime provider override applied."""
+    runtime_config = dict(config)
+    runtime_config["providers"] = [
+        effective_provider if item.get("id") == provider_id else item for item in config.get("providers", [])
+    ]
+    return runtime_config
+
+
+def _get_missing_provider_field(provider):
+    """Return the first required provider field that is missing."""
+    required_fields = (
+        ("api_key", "API key"),
+        ("base_url", "Base URL"),
+    )
+    for field_name, label in required_fields:
+        if not (provider.get(field_name) or "").strip():
+            return label
+    return None
+
+
+def _build_http_error_result(provider_id, model_id, latency_ms, response):
+    """Build a structured HTTP error result."""
+    return _build_test_result(
+        ok=False,
+        provider_id=provider_id,
+        model_id=model_id,
+        latency_ms=latency_ms,
+        status_code=response.status_code,
+        error_type=_classify_http_error(response.status_code),
+        message=response.text[:300],
+    )
+
+
+def _build_test_error(provider_id, model_id, started_at, error_type, message):
+    """Build a structured error result using the current timer."""
+    return _build_test_result(
+        ok=False,
+        provider_id=provider_id,
+        model_id=model_id,
+        latency_ms=int((time.perf_counter() - started_at) * 1000),
+        error_type=error_type,
+        message=message,
+    )
+
+
+def _build_test_result(ok, provider_id, model_id, latency_ms, status_code=None, error_type=None, message="", raw_preview=None):
     """统一生成测试结果。"""
     result = {
         "ok": ok,
         "provider_id": provider_id,
         "model_id": model_id,
-        "latency_ms": int((time.perf_counter() - started_at) * 1000),
+        "latency_ms": latency_ms,
         "message": message,
     }
+    if status_code is not None:
+        result["status_code"] = status_code
     if not ok:
         result["error_type"] = error_type or "http_error"
+    if raw_preview is not None:
+        result["raw_preview"] = raw_preview
     return result
 
 

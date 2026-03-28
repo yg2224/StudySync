@@ -970,18 +970,43 @@
             resetModelForm();
         }
 
-        async function refreshModelRegistry() {
-            const [providersResponse, modelsResponse] = await Promise.all([
-                fetch(`${API_BASE}/model-providers`),
-                fetch(`${API_BASE}/models`)
-            ]);
+        async function requestJson(url, options = {}) {
+            const response = await fetch(url, options);
+            const result = await response.json();
+            return { response, result };
+        }
 
-            providersState = await providersResponse.json();
-            modelsState = await modelsResponse.json();
+        function handleApiFailure(response, result, fallbackMessage) {
+            if (!response.ok || result.error) {
+                showNotification(result.error || fallbackMessage, true);
+                return true;
+            }
+            return false;
+        }
+
+        function renderModelRegistryViews() {
             renderProviderOptions();
             renderProviderRegistry();
             renderModelRegistry();
             renderTaskModelSelects();
+        }
+
+        async function refreshModelRegistry() {
+            const [providersRequest, modelsRequest] = await Promise.all([
+                requestJson(`${API_BASE}/model-providers`),
+                requestJson(`${API_BASE}/models`)
+            ]);
+
+            if (handleApiFailure(providersRequest.response, providersRequest.result, 'Failed to load providers')) {
+                return;
+            }
+            if (handleApiFailure(modelsRequest.response, modelsRequest.result, 'Failed to load models')) {
+                return;
+            }
+
+            providersState = providersRequest.result;
+            modelsState = modelsRequest.result;
+            renderModelRegistryViews();
         }
 
         function getProviderById(providerId) {
@@ -1186,14 +1211,12 @@
 
             const url = editingId ? `${API_BASE}/model-providers/${editingId}` : `${API_BASE}/model-providers`;
             const method = editingId ? 'PUT' : 'POST';
-            const response = await fetch(url, {
+            const { response, result } = await requestJson(url, {
                 method,
                 headers: { 'Content-Type': 'application/json' },
                 body: JSON.stringify(payload)
             });
-            const result = await response.json();
-            if (!response.ok || result.error) {
-                showNotification(result.error || 'Failed to save provider', true);
+            if (handleApiFailure(response, result, 'Failed to save provider')) {
                 return;
             }
 
@@ -1215,14 +1238,12 @@
 
             const url = editingKey ? `${API_BASE}/models/${encodeURIComponent(editingKey)}` : `${API_BASE}/models`;
             const method = editingKey ? 'PUT' : 'POST';
-            const response = await fetch(url, {
+            const { response, result } = await requestJson(url, {
                 method,
                 headers: { 'Content-Type': 'application/json' },
                 body: JSON.stringify(payload)
             });
-            const result = await response.json();
-            if (!response.ok || result.error) {
-                showNotification(result.error || 'Failed to save model', true);
+            if (handleApiFailure(response, result, 'Failed to save model')) {
                 return;
             }
 
@@ -1236,10 +1257,8 @@
                 return;
             }
 
-            const response = await fetch(`${API_BASE}/model-providers/${providerId}`, { method: 'DELETE' });
-            const result = await response.json();
-            if (!response.ok || result.error) {
-                showNotification(result.error || 'Failed to delete provider', true);
+            const { response, result } = await requestJson(`${API_BASE}/model-providers/${providerId}`, { method: 'DELETE' });
+            if (handleApiFailure(response, result, 'Failed to delete provider')) {
                 return;
             }
 
@@ -1253,10 +1272,8 @@
                 return;
             }
 
-            const response = await fetch(`${API_BASE}/models/${encodeURIComponent(modelKey)}`, { method: 'DELETE' });
-            const result = await response.json();
-            if (!response.ok || result.error) {
-                showNotification(result.error || 'Failed to delete model', true);
+            const { response, result } = await requestJson(`${API_BASE}/models/${encodeURIComponent(modelKey)}`, { method: 'DELETE' });
+            if (handleApiFailure(response, result, 'Failed to delete model')) {
                 return;
             }
 
@@ -1277,7 +1294,7 @@
             button.textContent = 'Testing...';
 
             try {
-                const response = await fetch(`${API_BASE}/models/test`, {
+                const { response, result } = await requestJson(`${API_BASE}/models/test`, {
                     method: 'POST',
                     headers: { 'Content-Type': 'application/json' },
                     body: JSON.stringify({
@@ -1285,9 +1302,7 @@
                         model_id: model.model_id
                     })
                 });
-                const result = await response.json();
-                if (!response.ok || result.error) {
-                    showNotification(result.error || 'Model test failed', true);
+                if (handleApiFailure(response, result, 'Model test failed')) {
                     return;
                 }
 

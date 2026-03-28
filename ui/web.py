@@ -30,9 +30,9 @@ class WebUI:
     
     def _configure_routes(self):
         """Configure Flask routes"""
-        def load_latest_config():
-            from data.config_runtime import ConfigManager
+        from data.config_runtime import ConfigManager, build_model_key, find_provider
 
+        def load_latest_config():
             config_manager = ConfigManager()
             latest_config = config_manager.load_config()
             self.config.clear()
@@ -59,6 +59,71 @@ class WebUI:
                     return True
             return False
 
+        def json_error(message, status=400):
+            return jsonify({'error': message}), status
+
+        def save_and_refresh_config(config_manager, latest_config, error_message):
+            if not config_manager.save_config(latest_config):
+                return None, json_error(error_message, 500)
+            return refresh_from_manager(config_manager), None
+
+        def normalize_path_fields(data):
+            for key in ('local_folder', 'shared_folder'):
+                if data.get(key):
+                    data[key] = os.path.normpath(data[key])
+            return data
+
+        def build_settings_updates(data, latest_config):
+            return {
+                'username': data.get('username', latest_config.get('username')),
+                'auto_sync': data.get('auto_sync', latest_config.get('auto_sync')),
+                'auto_launch': data.get('auto_launch', latest_config.get('auto_launch')),
+                'shared_folder': data.get('shared_folder', latest_config.get('shared_folder')),
+                'local_folder': data.get('local_folder', latest_config.get('local_folder')),
+                'letter_style': data.get('letter_style', latest_config.get('letter_style')),
+                'letter_language': data.get('letter_language', latest_config.get('letter_language')),
+                'openrouter_api_key': data.get('openrouter_api_key', latest_config.get('openrouter_api_key')),
+                'custom_models': data.get('custom_models', latest_config.get('custom_models', [])),
+                'app_icon': data.get('app_icon', latest_config.get('app_icon')),
+                'screenshot_interval': int(data.get('screenshot_interval', latest_config.get('screenshot_interval'))),
+                'keypoints_threshold': int(data.get('keypoints_threshold', latest_config.get('keypoints_threshold'))),
+                'screenshot_retention_days': int(data.get('screenshot_retention_days', latest_config.get('screenshot_retention_days'))),
+                'letter_generation_time': data.get('letter_generation_time', latest_config.get('letter_generation_time')),
+                'sync_frequency_minutes': int(data.get('sync_frequency_minutes', latest_config.get('sync_frequency_minutes'))),
+                'screenshot_model': data.get('screenshot_model', latest_config.get('screenshot_model')),
+                'keypoints_model': data.get('keypoints_model', latest_config.get('keypoints_model')),
+                'letter_model': data.get('letter_model', latest_config.get('letter_model')),
+            }
+
+        def build_provider_record(data, existing=None):
+            provider = dict(existing or {})
+            provider_id = data.get('id') if existing is None else provider.get('id')
+            provider.update({
+                'id': (provider_id or '').strip(),
+                'label': (data.get('label') or provider.get('label') or '').strip(),
+                'base_url': (data.get('base_url') if data.get('base_url') is not None else provider.get('base_url') or '').strip().rstrip('/'),
+                'api_key': (data.get('api_key') if data.get('api_key') is not None else provider.get('api_key') or '').strip(),
+                'enabled': bool(data.get('enabled', provider.get('enabled', True))),
+                'is_builtin': provider.get('is_builtin', False),
+            })
+            return provider
+
+        def build_model_record(data, model_key=None, existing=None):
+            model = dict(existing or {})
+            provider_id = (data.get('provider_id') or model.get('provider_id') or '').strip()
+            model_id = (data.get('model_id') or model.get('model_id') or '').strip()
+            label = (data.get('label') or model.get('label') or model_id).strip()
+            model.update({
+                'key': model_key or model.get('key') or build_model_key(provider_id, model_id),
+                'provider_id': provider_id,
+                'model_id': model_id,
+                'label': label,
+                'supports_vision': bool(data.get('supports_vision', model.get('supports_vision', False))),
+                'enabled': bool(data.get('enabled', model.get('enabled', True))),
+                'is_builtin': model.get('is_builtin', False),
+            })
+            return model
+
         # Main routes
         @self.app.route('/')
         def index():
@@ -80,36 +145,8 @@ class WebUI:
             config_manager, latest_config = load_latest_config()
             
             if request.method == 'POST':
-                data = request.json or {}
-                
-                # Normalize folder paths to ensure proper separators
-                if 'local_folder' in data and data['local_folder']:
-                    data['local_folder'] = os.path.normpath(data['local_folder'])
-                    
-                if 'shared_folder' in data and data['shared_folder']:
-                    data['shared_folder'] = os.path.normpath(data['shared_folder'])
-                
-                # Update config
-                updates = {
-                    'username': data.get('username', latest_config.get('username')),
-                    'auto_sync': data.get('auto_sync', latest_config.get('auto_sync')),
-                    'auto_launch': data.get('auto_launch', latest_config.get('auto_launch')),
-                    'shared_folder': data.get('shared_folder', latest_config.get('shared_folder')),
-                    'local_folder': data.get('local_folder', latest_config.get('local_folder')),
-                    'letter_style': data.get('letter_style', latest_config.get('letter_style')),
-                    'letter_language': data.get('letter_language', latest_config.get('letter_language')),
-                    'openrouter_api_key': data.get('openrouter_api_key', latest_config.get('openrouter_api_key')),
-                    'custom_models': data.get('custom_models', latest_config.get('custom_models', [])),
-                    'app_icon': data.get('app_icon', latest_config.get('app_icon')),
-                    'screenshot_interval': int(data.get('screenshot_interval', latest_config.get('screenshot_interval'))),
-                    'keypoints_threshold': int(data.get('keypoints_threshold', latest_config.get('keypoints_threshold'))),
-                    'screenshot_retention_days': int(data.get('screenshot_retention_days', latest_config.get('screenshot_retention_days'))),
-                    'letter_generation_time': data.get('letter_generation_time', latest_config.get('letter_generation_time')),
-                    'sync_frequency_minutes': int(data.get('sync_frequency_minutes', latest_config.get('sync_frequency_minutes'))),
-                    'screenshot_model': data.get('screenshot_model', latest_config.get('screenshot_model')),
-                    'keypoints_model': data.get('keypoints_model', latest_config.get('keypoints_model')),
-                    'letter_model': data.get('letter_model', latest_config.get('letter_model'))
-                }
+                data = normalize_path_fields(request.json or {})
+                updates = build_settings_updates(data, latest_config)
                 
                 # Save to config file
                 if config_manager.update_multiple(updates):
@@ -147,26 +184,24 @@ class WebUI:
             enabled = bool(data.get('enabled', True))
 
             if not provider_id or not re.match(r'^[A-Za-z0-9_-]+$', provider_id):
-                return jsonify({'error': 'Invalid provider id'}), 400
+                return json_error('Invalid provider id')
             if not label:
-                return jsonify({'error': 'Provider label is required'}), 400
+                return json_error('Provider label is required')
             if any(provider.get('id') == provider_id for provider in latest_config.get('providers', [])):
-                return jsonify({'error': 'Provider already exists'}), 400
+                return json_error('Provider already exists')
 
-            provider = {
+            provider = build_provider_record({
                 'id': provider_id,
                 'label': label,
                 'base_url': base_url,
                 'api_key': api_key,
                 'enabled': enabled,
-                'is_builtin': False,
-            }
+            })
             latest_config.setdefault('providers', []).append(provider)
 
-            if not config_manager.save_config(latest_config):
-                return jsonify({'error': 'Failed to save provider'}), 500
-
-            refresh_from_manager(config_manager)
+            _, error_response = save_and_refresh_config(config_manager, latest_config, 'Failed to save provider')
+            if error_response:
+                return error_response
             return jsonify(provider)
 
         @self.app.route('/api/model-providers/<provider_id>', methods=['PUT', 'DELETE'])
@@ -175,34 +210,28 @@ class WebUI:
             providers = latest_config.get('providers', [])
             provider = next((item for item in providers if item.get('id') == provider_id), None)
             if not provider:
-                return jsonify({'error': 'Provider not found'}), 404
+                return json_error('Provider not found', 404)
 
             if request.method == 'DELETE':
                 if any(model.get('provider_id') == provider_id for model in latest_config.get('models', [])):
-                    return jsonify({'error': 'Provider still has models attached'}), 400
+                    return json_error('Provider still has models attached')
                 latest_config['providers'] = [item for item in providers if item.get('id') != provider_id]
-                if not config_manager.save_config(latest_config):
-                    return jsonify({'error': 'Failed to delete provider'}), 500
-                refresh_from_manager(config_manager)
+                _, error_response = save_and_refresh_config(config_manager, latest_config, 'Failed to delete provider')
+                if error_response:
+                    return error_response
                 return jsonify({'status': 'deleted'})
 
-            data = request.json or {}
-            provider['label'] = (data.get('label') or provider.get('label') or '').strip()
-            provider['base_url'] = (data.get('base_url') or provider.get('base_url') or '').strip().rstrip('/')
-            provider['api_key'] = (data.get('api_key') if data.get('api_key') is not None else provider.get('api_key') or '').strip()
-            provider['enabled'] = bool(data.get('enabled', provider.get('enabled', True)))
+            provider.update(build_provider_record(request.json or {}, existing=provider))
 
             if not provider['label']:
-                return jsonify({'error': 'Provider label is required'}), 400
-            if not config_manager.save_config(latest_config):
-                return jsonify({'error': 'Failed to update provider'}), 500
-            refresh_from_manager(config_manager)
+                return json_error('Provider label is required')
+            _, error_response = save_and_refresh_config(config_manager, latest_config, 'Failed to update provider')
+            if error_response:
+                return error_response
             return jsonify(provider)
 
         @self.app.route('/api/models', methods=['GET', 'POST'])
         def api_models():
-            from data.config_runtime import build_model_key, find_provider
-
             config_manager, latest_config = load_latest_config()
 
             if request.method == 'GET':
@@ -216,29 +245,26 @@ class WebUI:
             enabled = bool(data.get('enabled', True))
 
             if not provider_id or not find_provider(latest_config, provider_id):
-                return jsonify({'error': 'Provider not found'}), 400
+                return json_error('Provider not found')
             if not model_id:
-                return jsonify({'error': 'Model id is required'}), 400
+                return json_error('Model id is required')
 
             model_key = build_model_key(provider_id, model_id)
             if any(model.get('key') == model_key for model in latest_config.get('models', [])):
-                return jsonify({'error': 'Model already exists'}), 400
+                return json_error('Model already exists')
 
-            model = {
-                'key': model_key,
+            model = build_model_record({
                 'provider_id': provider_id,
                 'model_id': model_id,
                 'label': label,
                 'supports_vision': supports_vision,
                 'enabled': enabled,
-                'is_builtin': False,
-            }
+            }, model_key=model_key)
             latest_config.setdefault('models', []).append(model)
 
-            if not config_manager.save_config(latest_config):
-                return jsonify({'error': 'Failed to save model'}), 500
-
-            refresh_from_manager(config_manager)
+            _, error_response = save_and_refresh_config(config_manager, latest_config, 'Failed to save model')
+            if error_response:
+                return error_response
             return jsonify(model)
 
         @self.app.route('/api/models/<path:model_key>', methods=['PUT', 'DELETE'])
@@ -247,27 +273,29 @@ class WebUI:
             models = latest_config.get('models', [])
             model = next((item for item in models if item.get('key') == model_key), None)
             if not model:
-                return jsonify({'error': 'Model not found'}), 404
+                return json_error('Model not found', 404)
 
             if request.method == 'DELETE':
                 if model_is_in_use(latest_config, model_key):
-                    return jsonify({'error': 'Model is currently in use'}), 400
+                    return json_error('Model is currently in use')
                 latest_config['models'] = [item for item in models if item.get('key') != model_key]
-                if not config_manager.save_config(latest_config):
-                    return jsonify({'error': 'Failed to delete model'}), 500
-                refresh_from_manager(config_manager)
+                _, error_response = save_and_refresh_config(config_manager, latest_config, 'Failed to delete model')
+                if error_response:
+                    return error_response
                 return jsonify({'status': 'deleted'})
 
-            data = request.json or {}
-            model['label'] = (data.get('label') or model.get('label') or '').strip()
-            model['supports_vision'] = bool(data.get('supports_vision', model.get('supports_vision', False)))
-            model['enabled'] = bool(data.get('enabled', model.get('enabled', True)))
+            update_data = request.json or {}
+            model.update(build_model_record({
+                'label': update_data.get('label'),
+                'supports_vision': update_data.get('supports_vision'),
+                'enabled': update_data.get('enabled'),
+            }, existing=model))
 
             if not model['label']:
-                return jsonify({'error': 'Model label is required'}), 400
-            if not config_manager.save_config(latest_config):
-                return jsonify({'error': 'Failed to update model'}), 500
-            refresh_from_manager(config_manager)
+                return json_error('Model label is required')
+            _, error_response = save_and_refresh_config(config_manager, latest_config, 'Failed to update model')
+            if error_response:
+                return error_response
             return jsonify(model)
 
         @self.app.route('/api/models/test', methods=['POST'])
@@ -279,7 +307,7 @@ class WebUI:
             provider_id = (data.get('provider_id') or '').strip()
             model_id = (data.get('model_id') or '').strip()
             if not provider_id or not model_id:
-                return jsonify({'error': 'provider_id and model_id are required'}), 400
+                return json_error('provider_id and model_id are required')
 
             result = test_model_connection(
                 latest_config,
